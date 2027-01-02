@@ -1455,11 +1455,11 @@ test('#1263: a moved repository that is not the origin of the clone: the command
     for (const dev of devs) await dev.stop();
     world.cleanup();
   });
-  // Carol works in a fork that the project lists, Dan in a clone without an origin.
+  // Carol works in a fork that the project lists, Dan in a clone made with `git clone -o acme`: without an origin, its board is that of the first commit.
   await git(world.clones.carol, 'remote', 'set-url', 'origin', 'https://github.com/carol/shop.git');
   await git(world.clones.carol, 'remote', 'add', 'upstream', `https://${SHOP}.git`);
   await git(world.clones.carol, 'update-ref', 'refs/remotes/upstream/main', 'HEAD');
-  await git(world.clones.dan, 'remote', 'remove', 'origin');
+  await git(world.clones.dan, 'remote', 'rename', 'origin', 'acme');
   const root = `root:${(await git(world.clones.dan, 'rev-list', '--max-parents=0', 'HEAD')).trim()}`;
   const lines = { carol: await invite('carol', SHOP), dan: await invite('dan', root) };
   const relay = await start();
@@ -1472,6 +1472,10 @@ test('#1263: a moved repository that is not the origin of the clone: the command
   assert.equal((await command('move-repo', root, DOCS)).code, 0);
   const [carol, dan] = devs;
   await Promise.all([says(carol, /new address .*`git remote set-url upstream <the new address>`/), says(dan, /new address .*`git remote add origin <the new address>`/)]);
+
+  // The board does not come from Dan's remote: another address there is no way out.
+  await git(dan.clone, 'remote', 'set-url', 'acme', `https://${DOCS}.git`);
+  await says(dan, /`git remote add origin <the new address>`/);
 
   await git(carol.clone, 'remote', 'set-url', 'upstream', `https://${STORE}.git`);
   await git(dan.clone, 'remote', 'add', 'origin', `https://${DOCS}.git`);
