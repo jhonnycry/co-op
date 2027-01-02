@@ -33,7 +33,7 @@ import {
   type StackReport,
   TRIAL_WAIT_MS,
 } from './daemon.ts';
-import { fetchMain, forkNote, gitUserName, knownFiles, mainRef, repoKey } from './git.ts';
+import { fetchMain, forkNote, gitUserName, knownFiles, mainRef, mainRemote, repoKey } from './git.ts';
 import { isPlanFile } from './plan.ts';
 import { MERGE_RULE, ago, branchName, buildsOn, codeLines, fromName, isBinary, isLockFile, mainName, nameList, nameMain, personName, plainCode, quoted, restackLanded, safeName, saidSplit, sameName, seeName, shellName, shellPath, type MergeTurn } from './policy.ts';
 import { BAD_ADDRESS, INVITE_NOT_WHOLE, isFinal, NO_ANSWER } from './relay.ts';
@@ -443,9 +443,11 @@ async function connection(r: Link, fork?: string | null): Promise<string> {
   if (isFinal(r.relayProblem)) return `NOT connected to ${r.server}: ${r.relayProblem} (fix it, ${then})`;
   // A checkout that could be on the project's board needs no other invite; one that is on it already has to be let in there.
   const refused = /does not open/.test(r.relayProblem);
+  // The invite went along to the new address: neither the way of a fork nor whoever runs the relay helps.
+  const moved = /has a new address/.test(r.relayProblem);
   const note = refused ? (fork === undefined ? await forkOf(r) : fork) : null;
   if (/start a new session/.test(note ?? '')) return `NOT connected to ${r.server}: ${r.relayProblem} (see the fork: line ${fork ? 'below' : 'of coop status'})`;
-  if (refused && (await nextBoard(r))) return `NOT connected to ${r.server}: ${r.relayProblem} (its origin was set or changed since co-op started here: start a new ${agent} session)`;
+  if ((refused || moved) && (await nextBoard(r))) return `NOT connected to ${r.server}: ${r.relayProblem} (its origin was set or changed since co-op started here: start a new ${agent} session)`;
   // Opened to their own fork, they would be connected with nobody else there (#1050).
   const ownFork = note || r.key?.startsWith('root:') ? '' : `; ${OWN_FORK}`;
   const fix = /^no invite or team token/.test(r.relayProblem)
@@ -458,7 +460,9 @@ async function connection(r: Link, fork?: string | null): Promise<string> {
           ? `; paste the whole line again: set ${set}, ${then}. If it was whole, ask whoever runs the relay for a new invite`
           : refused
             ? `${ownFork}; if this repository is your team's, ask whoever runs the relay to run \`node ~/.coop/coop-server.cjs allow <the name you were invited under> --repo ${shellPath(r.key ?? '').replace('<file>', '<what the board: line says>')}\` there: this checkout then gets in by itself`
-            : '';
+            : moved
+              ? `; ask a teammate for it, run \`git remote ${r.key?.startsWith('root:') ? 'add origin' : `set-url ${await mainRemote(findRepo(process.cwd())?.root ?? '.')}`} <the new address>\` and \`coop stop\`, ${then}`
+              : '';
   return `NOT connected to ${r.server}: ${r.relayProblem} (retrying${fix})`;
 }
 

@@ -358,8 +358,11 @@ const personFromRow = (row: Record<string, unknown>): Person => ({
 
 const opens = (person: Person, room: string): boolean => person.repos.some((repo) => roomFor(repo) === room);
 
-/** Whether the access is one, still, and opens the room; else the refusal, as `fail` takes it. */
-export function refusal(person: Person | null, room: string): [code: string, message: string, reason?: string] | null {
+/** As `fail` in the relay takes it. */
+export type Refusal = [code: string, message: string, reason?: string];
+
+/** Whether the access is one, still, and opens the room; else the refusal. */
+export function refusal(person: Person | null, room: string): Refusal | null {
   if (!person) return ['auth', 'unknown access: this relay lets in who has a personal invite. Ask whoever runs it for one (coop-server invite)', 'unknown'];
   if (person.removed) return ['auth', 'this access was removed. Ask whoever runs the relay for a new invite (coop-server invite)', 'removed'];
   if (!opens(person, room)) return ['repository', 'this access does not open this repository. Ask whoever runs the relay to add it (coop-server allow --repo)'];

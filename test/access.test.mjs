@@ -893,6 +893,12 @@ test('refused connections are one line an hour for each person and reason, one f
   await join1x(t, relay, { token: maya });
   await join1x(t, relay, { token: maya });
   assert.deepEqual(refused(), ['refused Maya: auth (removed), and 2 more since the last line like this']);
+
+  // That her repository has moved is another reason than that her access does not open one.
+  await join1x(t, relay, { token: zoe, repo: DOCS });
+  assert.equal((await command('move-repo', SHOP, STORE)).code, 0);
+  for (let i = 0; i < 2; i++) await join1x(t, relay, { token: zoe });
+  assert.deepEqual(refused(), ['refused zoe: repository, and 2 more since the last line like this', 'refused zoe: repository (moved)']);
 });
 
 /** The relay still lets people in: it is the same process, and it answers. */
@@ -1301,7 +1307,8 @@ test('move-repo: a team token moves the board without reopening the old room', a
   const result = await command('move-repo', SHOP, STORE);
   assert.equal(result.code, 0, result.stderr);
   await waitFor(() => a.closed, { what: 'disconnect from a moved team board' });
-  assert.equal((await join1x(t, server, { token })).first.code, 'repository');
+  const { first } = await join1x(t, server, { token });
+  assert.deepEqual([first.code, first.reason], ['repository', 'moved']);
   const dest = await join1x(t, server, { token, repo: STORE });
   assert.deepEqual(dest.first.decisions.map((d) => d.text), ['Kept.']);
   assert.equal((await command('move-repo', STORE, SHOP)).code, 0);
@@ -1395,4 +1402,78 @@ test('an option that the relay does not have is named, and the help with it', as
     assert.equal(stderr.replace(TIME, '').trimEnd(), `coop-server: unknown option ${option}: see --help`);
     assert.equal(code, 1);
   }
+});
+
+test('#1263: who still has the old address of a repository that moved is told that it has a new one', async (t) => {
+  const { command, invite, relay: start } = folder(t);
+  const world = await makeWorld({ 'a.txt': 'a\n' }, ['alice', 'bob']);
+  const devs = [];
+  t.after(async () => {
+    for (const dev of devs) await dev.stop();
+    world.cleanup();
+  });
+  const old = join(world.dir, 'origin.git');
+  const lines = { alice: await invite('alice', old), bob: await invite('bob', SHOP) };
+  const relay = await start();
+  for (const name of ['alice', 'bob']) devs.push(developer(name, world.clones[name], relay, lines[name].split('#')[1]));
+  const [alice, bob] = devs;
+  const says = (dev, pattern) => waitFor(async () => pattern.test(/^relay: +(.*)$/m.exec((await dev.coop('status')).stdout)?.[1] ?? ''), { what: `${dev.name}: ${pattern}` });
+  await alice.hook('SessionStart');
+  await says(alice, /^connected/);
+  // As today: an invite for another repository.
+  await bob.hook('SessionStart');
+  await says(bob, /your invite does not open this repository/);
+
+  assert.equal((await command('move-repo', old, STORE)).code, 0);
+  await says(alice, /new address/);
+  const status = (await alice.coop('status')).stdout;
+  assert.match(status, /git remote set-url/);
+  assert.doesNotMatch(status, /coop-server\.cjs allow|git remote add upstream <the address of that repository>/, 'neither what the relay would refuse, nor the way of a fork');
+  assert.doesNotMatch((await alice.hook('Stop', { session: 'later' })).json?.systemMessage ?? '', /claude plugin disable/);
+
+  // The relay itself: the code that an older plugin knows, and a reason next to it. Who has no access, or lost it, hears what they hear today.
+  assert.equal((await command('move-repo', SHOP, DOCS)).code, 0);
+  const refusedWith = async (token) => {
+    const { first } = await join1x(t, relay, { token, repo: SHOP });
+    return [first.code, first.reason];
+  };
+  assert.deepEqual(await refusedWith(lines.bob), ['repository', 'moved']);
+  assert.deepEqual(await refusedWith('x'.repeat(43)), ['auth', 'unknown']);
+  await command('remove', 'bob');
+  assert.deepEqual(await refusedWith(lines.bob), ['auth', 'removed']);
+
+  // In the clone, with the new address: the way out is a new session.
+  await git(alice.clone, 'remote', 'set-url', 'origin', `https://${STORE}.git`);
+  assert.match((await alice.coop('status')).stdout, /start a new .* session/);
+});
+
+test('#1263: a moved repository that is not the origin of the clone: the command is for the remote that names the board', async (t) => {
+  const { command, invite, relay: start } = folder(t);
+  const world = await makeWorld({ 'a.txt': 'a\n', '.coop.json': JSON.stringify({ board: SHOP, forks: ['github.com/carol/shop'] }) }, ['carol', 'dan']);
+  const devs = [];
+  t.after(async () => {
+    for (const dev of devs) await dev.stop();
+    world.cleanup();
+  });
+  // Carol works in a fork that the project lists, Dan in a clone without an origin.
+  await git(world.clones.carol, 'remote', 'set-url', 'origin', 'https://github.com/carol/shop.git');
+  await git(world.clones.carol, 'remote', 'add', 'upstream', `https://${SHOP}.git`);
+  await git(world.clones.carol, 'update-ref', 'refs/remotes/upstream/main', 'HEAD');
+  await git(world.clones.dan, 'remote', 'remove', 'origin');
+  const root = `root:${(await git(world.clones.dan, 'rev-list', '--max-parents=0', 'HEAD')).trim()}`;
+  const lines = { carol: await invite('carol', SHOP), dan: await invite('dan', root) };
+  const relay = await start();
+  for (const name of ['carol', 'dan']) devs.push(developer(name, world.clones[name], relay, lines[name].split('#')[1]));
+  const says = (dev, pattern) => waitFor(async () => pattern.test(/^relay: +(.*)$/m.exec((await dev.coop('status')).stdout)?.[1] ?? ''), { what: `${dev.name}: ${pattern}` });
+  await Promise.all(devs.map((dev) => dev.hook('SessionStart')));
+  await Promise.all(devs.map((dev) => says(dev, /^connected/)));
+
+  assert.equal((await command('move-repo', SHOP, STORE)).code, 0);
+  assert.equal((await command('move-repo', root, DOCS)).code, 0);
+  const [carol, dan] = devs;
+  await Promise.all([says(carol, /new address .*`git remote set-url upstream <the new address>`/), says(dan, /new address .*`git remote add origin <the new address>`/)]);
+
+  await git(carol.clone, 'remote', 'set-url', 'upstream', `https://${STORE}.git`);
+  await git(dan.clone, 'remote', 'add', 'origin', `https://${DOCS}.git`);
+  await Promise.all([says(carol, /start a new .* session/), says(dan, /start a new .* session/)]);
 });

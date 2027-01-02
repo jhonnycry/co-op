@@ -24,7 +24,7 @@ import {
   type Presence,
   type ServerMessage,
 } from '@coop/protocol';
-import { holdDatabase, nameKey, openDatabase, People, refusal, secretHash } from './access.ts';
+import { holdDatabase, nameKey, openDatabase, People, type Refusal, refusal, secretHash } from './access.ts';
 
 export interface ServerOptions {
   port: number;
@@ -69,7 +69,9 @@ const HELLO_TIMEOUT_MS = 5_000;
 const LIVENESS_MS = 30_000;
 /** How often a running relay looks for people removed by a command. */
 const REMOVED_MS = 1_000;
-const MOVED = 'this repository has moved: update the remote in this clone';
+const MOVED: Refusal = ['repository', 'this repository has moved: update the remote in this clone', 'moved'];
+/** Of a board that has moved, its invites too, so that they no longer open the old address. Who has no access hears that, and not that it has moved. */
+const refusedAfterMove = (refused: Refusal | null): Refusal => (refused?.[0] === 'auth' ? refused : MOVED);
 const SWEEP_MS = 5 * 60_000;
 const HOUR_MS = 3_600_000;
 /** A checkout the relay does not know gets the notes to everyone of this long; the ones to its user, all that are kept. */
@@ -420,14 +422,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const noteTimes = new Map<string, number[]>();
   const decisionTimes = new Map<string, number[]>();
   const codeTimes = new Map<string, number[]>();
-  /** `code|name` -> when that refusal was last logged, and how many came since. As many as our codes times the people ever invited. */
+  /** `code|reason|name` -> when that refusal was last logged, and how many came since. As many as our codes and reasons times the people ever invited. */
   const refusals = new Map<string, { at: number; more: number }>();
   /**
    * One line an hour for the same code and person: a forgotten laptop tries again every half minute.
    * `name` is from the access table. Whoever is not in it is `someone unknown`: nothing they sent is written.
    */
   const logRefusal = (code: string, reason = '', name = 'someone unknown') => {
-    const key = `${code}|${name}`;
+    const key = `${code}|${reason}|${name}`;
     const last = refusals.get(key);
     const now = Date.now();
     if (last && now - last.at < HOUR_MS) return void last.more++;
@@ -531,9 +533,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       // Checked before anything can throw on it: each error is a line in the log, and this may be anyone.
       if (typeof msg.room !== 'string' || !/^[a-f0-9]{16,64}$/.test(msg.room)) return fail('room', 'bad room id');
       if (options.token && !sameSecret(token, options.token)) return fail('auth', 'wrong team token');
-      const refused = access && refusal(person, msg.room);
+      const refused = access ? refusal(person, msg.room) : null;
+      if (people.moved(msg.room)) return fail(...refusedAfterMove(refused));
       if (refused) return fail(...refused);
-      if (people.moved(msg.room)) return fail('repository', MOVED);
       const user = person?.name ?? sanitizeUser(msg.user);
       if (typeof msg.clientId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(msg.clientId)) return fail('client', 'bad client id');
       if (!user) return fail('user', 'missing user name');
@@ -792,10 +794,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const moved = people.moved(room);
       if (!moved && !checkInvites) continue;
       for (const { ws, access } of peers.values()) {
-        const refused = checkInvites ? refusal(access ? people.find(access) : null, room) : null;
-        if (!refused && !moved) continue;
-        if (refused) send(ws, { t: 'error', code: refused[0], message: refused[1], reason: refused[2] });
-        else send(ws, { t: 'error', code: 'repository', message: MOVED });
+        const invite = checkInvites ? refusal(access ? people.find(access) : null, room) : null;
+        const refused = moved ? refusedAfterMove(invite) : invite;
+        if (!refused) continue;
+        send(ws, { t: 'error', code: refused[0], message: refused[1], reason: refused[2] });
         ws.close(4003, 'access removed');
         // One that does not answer the close is not left on the board as connected.
         setTimeout(() => ws.terminate(), 1_000).unref();

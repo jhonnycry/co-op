@@ -46,6 +46,7 @@ const REFUSALS: Record<string, string> = {
   unknown: 'it does not know your invite',
   removed: 'your invite was removed',
   repository: 'your invite does not open this repository',
+  moved: 'this repository has a new address',
   version: 'it speaks another protocol version (update the plugin, or the relay)',
   room: 'it did not accept the room id',
   // In this order: a daemon started between the two would read the old id (#434). git says where the file is: in a worktree or a submodule .git is not a folder (#734).

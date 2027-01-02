@@ -295,7 +295,7 @@ export type ServerMessage =
   | ({ t: 'code-reply'; from: string; user: string } & CodeReply)
   /** Answer to `ping`. */
   | { t: 'pong' }
-  /** `reason`: with the code `auth`, on a relay with invites: `unknown` or `removed`. */
+  /** `reason`: with the code `auth`, on a relay with invites: `unknown` or `removed`; with `repository`: `moved`, when the board has a new address. */
   | { t: 'error'; code: string; message: string; reason?: string };
 
 /**

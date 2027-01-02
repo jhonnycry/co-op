@@ -1441,6 +1441,7 @@ var REFUSALS = {
   unknown: "it does not know your invite",
   removed: "your invite was removed",
   repository: "your invite does not open this repository",
+  moved: "this repository has a new address",
   version: "it speaks another protocol version (update the plugin, or the relay)",
   room: "it did not accept the room id",
   // In this order: a daemon started between the two would read the old id (#434). git says where the file is: in a worktree or a submodule .git is not a folder (#734).
@@ -1709,7 +1710,7 @@ var Relay = class {
 };
 
 // packages/daemon/src/config.ts
-var BUILD = true ? "2.1.0+fd96fe0327" : "dev";
+var BUILD = true ? "2.1.0+197a7f9ca8" : "dev";
 function env(...names) {
   for (const name of names) {
     const value = process.env[name]?.trim();
@@ -11846,11 +11847,12 @@ async function connection(r, fork) {
   if ([INVITE_NOT_WHOLE, BAD_ADDRESS].includes(r.relayProblem)) return `NOT connected to ${r.server}: ${r.relayProblem} (set ${set}, ${then})`;
   if (isFinal(r.relayProblem)) return `NOT connected to ${r.server}: ${r.relayProblem} (fix it, ${then})`;
   const refused = /does not open/.test(r.relayProblem);
+  const moved = /has a new address/.test(r.relayProblem);
   const note = refused ? fork === void 0 ? await forkOf(r) : fork : null;
   if (/start a new session/.test(note ?? "")) return `NOT connected to ${r.server}: ${r.relayProblem} (see the fork: line ${fork ? "below" : "of coop status"})`;
-  if (refused && await nextBoard(r)) return `NOT connected to ${r.server}: ${r.relayProblem} (its origin was set or changed since co-op started here: start a new ${agent} session)`;
+  if ((refused || moved) && await nextBoard(r)) return `NOT connected to ${r.server}: ${r.relayProblem} (its origin was set or changed since co-op started here: start a new ${agent} session)`;
   const ownFork = note || r.key?.startsWith("root:") ? "" : `; ${OWN_FORK}`;
-  const fix = /^no invite or team token/.test(r.relayProblem) ? `; set ${set}, ${then}` : /wrong team token/.test(r.relayProblem) ? `; ask whoever runs the relay for the team token, set ${set}, ${then}` : /your invite was removed/.test(r.relayProblem) ? `; ask whoever runs the relay for a new invite, set ${set}, ${then}` : /know your invite/.test(r.relayProblem) ? `; paste the whole line again: set ${set}, ${then}. If it was whole, ask whoever runs the relay for a new invite` : refused ? `${ownFork}; if this repository is your team's, ask whoever runs the relay to run \`node ~/.coop/coop-server.cjs allow <the name you were invited under> --repo ${shellPath(r.key ?? "").replace("<file>", "<what the board: line says>")}\` there: this checkout then gets in by itself` : "";
+  const fix = /^no invite or team token/.test(r.relayProblem) ? `; set ${set}, ${then}` : /wrong team token/.test(r.relayProblem) ? `; ask whoever runs the relay for the team token, set ${set}, ${then}` : /your invite was removed/.test(r.relayProblem) ? `; ask whoever runs the relay for a new invite, set ${set}, ${then}` : /know your invite/.test(r.relayProblem) ? `; paste the whole line again: set ${set}, ${then}. If it was whole, ask whoever runs the relay for a new invite` : refused ? `${ownFork}; if this repository is your team's, ask whoever runs the relay to run \`node ~/.coop/coop-server.cjs allow <the name you were invited under> --repo ${shellPath(r.key ?? "").replace("<file>", "<what the board: line says>")}\` there: this checkout then gets in by itself` : moved ? `; ask a teammate for it, run \`git remote ${r.key?.startsWith("root:") ? "add origin" : `set-url ${await mainRemote(findRepo(process.cwd())?.root ?? ".")}`} <the new address>\` and \`coop stop\`, ${then}` : "";
   return `NOT connected to ${r.server}: ${r.relayProblem} (retrying${fix})`;
 }
 async function boardName(r) {
